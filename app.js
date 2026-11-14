@@ -1,3 +1,8 @@
+// ---- Rede de segurança global ----
+// Erros que escapem dos try-catch são logados sem derrubar a inicialização.
+// Se o script parar antes de registar o ouvinte de cliques (window.__algentReady),
+// o fallback.js mostra um aviso com botão de recarregar POR CIMA da tela de login.
+
 // ---- Cores das categorias (a CHAVE em português é o "id" interno; o texto exibido é traduzido) ----
 // Paleta harmonizada: mesma "força" de cor em todas (nada grita mais que o resto),
 // mas cada categoria mantém o matiz que a pessoa já conhece.
@@ -835,6 +840,7 @@ function renderChips() {
 // sem perder a verdade e sem consultar o banco de novo.
 let subState = { status: null, end: null, cancelAtEnd: false };
 let appleEntitled = false;
+let applePrice = null;
 
 function applyStaticTexts() {
   input.setAttribute("placeholder", onbStep() === 1 ? t("onboardPh") : t("inputPh"));
@@ -1421,7 +1427,64 @@ function detectCurrency() {
   } else { apply(currencyFromTZ()); }
 }
 
+// Declarados aqui em cima para não ficarem na TDZ se um erro parar a execução
+// antes de chegar à secção de login. Assim o ouvinte de delegação pode chamar
+// openEmailForm() e toggleAuthMode() sem correr risco de "before initialization".
+let authMode = "signin";
+let emailOpen = false;
+let recoveryMode = false;
+
+// ---- UM ouvinte só pra tudo que é criado na hora (delegação de eventos) ----
+// Registrado ANTES de qualquer .onclick individual: mesmo que as linhas abaixo
+// deem erro, os botões data-act (login, pagamento, apagar conta) continuam vivos.
+const ACTIONS = {
+  "chip-add":    (el) => quickAdd(Number(el.dataset.i)),
+  "chip-del":    (el) => removeChip(Number(el.dataset.i)),
+  "chip-ok":     () => addChipFromInput(),
+  "chips-edit":  () => toggleEditChips(),
+  "cat-open":    (el) => openCatPicker(el.dataset.id),
+  "cat-pick":    (el) => changeCategory(el.dataset.id, el.dataset.cat),
+  "exp-del":     (el) => removeExpense(el.dataset.id),
+  "fx-paid":     (el) => togglePaid(el.dataset.id),
+  "fx-del":      (el) => removeFixed(el.dataset.id),
+  "sugg":        (el) => askCoachSuggestion(Number(el.dataset.i)),
+  "cur-toggle":  () => toggleCurMenu(),
+  "cur-set":     (el) => setCurCurrency(el.dataset.cur),
+  "cur-detect":  () => detectCurrency(),
+  "chat-clear":  () => clearChat(),
+  "sub-reactivate": () => reactivateSubscription(),
+  "toast-close": () => hideToast(),
+  "iap-restore": () => restorePurchases(),
+  "iap-manage":  () => manageAppleSubscription(),
+  "oauth-google": () => oauth("google"),
+  "oauth-apple":  () => oauth("apple"),
+  "email-toggle": () => openEmailForm(),
+  "auth-submit":  () => doLoginOrRecover(),
+  "auth-toggle":  () => toggleAuthMode(),
+  "auth-forgot":  () => doForgot(),
+  "auth-logout":  () => doLogout(),
+  "pay-start":    () => startCheckout(),
+  "pay-logout":   () => doLogout(),
+  "pay-retry":    () => { hidePaywall(); gate(); },
+  "delete-account": () => showDeleteModal(),
+  "delete-confirm": () => doDeleteAccount(),
+  "delete-cancel":  () => hideDeleteModal(),
+};
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  const run = ACTIONS[el.dataset.act];
+  if (!run) return;
+  if (el.dataset.act === "cur-toggle") e.stopImmediatePropagation();
+  run(el);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target && e.target.id === "chipInput") addChipFromInput();
+});
+window.__algentReady = true;
+
 // ---- Liga os botões ----
+try {
 document.getElementById("addBtn").onclick = () => addExpense();
 input.addEventListener("keydown", e => { if (e.key === "Enter") addExpense(); });
 document.getElementById("fixedBtn").onclick = () => addFixed();
@@ -1470,6 +1533,7 @@ document.getElementById("pGoal").addEventListener("input", e => { coachProfile.g
 document.getElementById("pRisk").addEventListener("change", e => { coachProfile.risk = e.target.value; saveProfile(); });
 document.getElementById("shareBtn").onclick = () => shareSummary();
 document.getElementById("pdfBtn").onclick = () => exportPDF();
+} catch (e) { console.warn("init wiring:", e); }
 
 // ---- TEMA: auto (segue o celular), claro ou escuro ----
 const themeMq = window.matchMedia("(prefers-color-scheme: light)");
@@ -1501,61 +1565,6 @@ document.querySelectorAll("#themeSeg button").forEach(b => b.onclick = () => set
 try { themeMq.addEventListener("change", () => { if (themeMode === "auto") applyTheme(); }); } catch (e) {}
 applyTheme();
 
-// ---- UM ouvinte só pra tudo que é criado na hora (delegação de eventos) ----
-// Antes cada botão gerado carregava um onclick="..." dentro do próprio HTML.
-// Isso obrigava a CSP a permitir script inline — ou seja, se um dia entrasse
-// texto malicioso na tela, ele rodaria. Agora o botão só CARREGA UM RÓTULO
-// (data-act) e quem decide o que fazer é este mapa aqui, que o atacante não
-// alcança. Rótulo desconhecido simplesmente não faz nada.
-const ACTIONS = {
-  "chip-add":    (el) => quickAdd(Number(el.dataset.i)),
-  "chip-del":    (el) => removeChip(Number(el.dataset.i)),
-  "chip-ok":     () => addChipFromInput(),
-  "chips-edit":  () => toggleEditChips(),
-  "cat-open":    (el) => openCatPicker(el.dataset.id),
-  "cat-pick":    (el) => changeCategory(el.dataset.id, el.dataset.cat),
-  "exp-del":     (el) => removeExpense(el.dataset.id),
-  "fx-paid":     (el) => togglePaid(el.dataset.id),
-  "fx-del":      (el) => removeFixed(el.dataset.id),
-  "sugg":        (el) => askCoachSuggestion(Number(el.dataset.i)),
-  "cur-toggle":  () => toggleCurMenu(),
-  "cur-set":     (el) => setCurCurrency(el.dataset.cur),
-  "cur-detect":  () => detectCurrency(),
-  "chat-clear":  () => clearChat(),
-  "sub-reactivate": () => reactivateSubscription(),
-  "toast-close": () => hideToast(),
-  "iap-restore": () => restorePurchases(),
-  "iap-manage":  () => manageAppleSubscription(),
-  "oauth-google": () => oauth("google"),
-  "oauth-apple":  () => oauth("apple"),
-  "email-toggle": () => openEmailForm(),
-  "auth-submit":  () => doLoginOrRecover(),
-  "auth-toggle":  () => toggleAuthMode(),
-  "auth-forgot":  () => doForgot(),
-  "auth-logout":  () => doLogout(),
-  "pay-start":    () => startCheckout(),
-  "pay-logout":   () => doLogout(),
-  "pay-retry":    () => { hidePaywall(); gate(); },
-  "delete-account": () => showDeleteModal(),
-  "delete-confirm": () => doDeleteAccount(),
-  "delete-cancel":  () => hideDeleteModal(),
-};
-// Registrado ANTES do "clique fora fecha o menu" logo abaixo — a ordem importa:
-// o botão de moeda precisa poder impedir que o próprio clique feche o menu que
-// ele acabou de abrir.
-document.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-act]");
-  if (!el) return;
-  const run = ACTIONS[el.dataset.act];
-  if (!run) return;
-  if (el.dataset.act === "cur-toggle") e.stopImmediatePropagation();
-  run(el);
-});
-// Enter no campo de novo atalho (o campo nasce e morre junto com o modo de edição)
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target && e.target.id === "chipInput") addChipFromInput();
-});
-
 document.addEventListener("click", () => { if (curMenuOpen) { curMenuOpen = false; renderCurrencyBar(); } });
 // Esc fecha o que estiver aberto (modal de categoria ou menu de moeda)
 document.addEventListener("keydown", e => {
@@ -1564,9 +1573,7 @@ document.addEventListener("keydown", e => {
   if (curMenuOpen) { curMenuOpen = false; renderCurrencyBar(); }
 });
 
-applyStaticTexts();
-render();
-renderFixed();
+try { applyStaticTexts(); render(); renderFixed(); } catch (e) { console.warn("render init:", e); }
 
 // ---- LOGIN (Supabase Auth) ----
 // A publishable key é feita pra viver aqui no navegador — quem protege os dados
@@ -1765,7 +1772,7 @@ function rcUserCancelled(e) {
 // O preço quem define é a Apple: muda por país e por promoção. Os textos do
 // app têm "£2,99" escrito à mão — mostrar isso a quem paga em reais seria
 // anunciar um preço e cobrar outro, coisa que a Apple recusa.
-let applePrice = null;
+// applePrice declarada junto com appleEntitled (antes de applyStaticTexts).
 function withApplePrice(txt) {
   if (!applePrice) return txt;
   return String(txt).replace(/£\s?2[.,]99/g, applePrice);
@@ -2160,8 +2167,6 @@ function setAuthMsg(text, kind) {
   m.className = "auth-msg" + (kind ? " " + kind : "");
 }
 // ---- TELA DE LOGIN: modo (criar conta / entrar) e formulário que abre ao clicar ----
-let authMode = "signin";
-let emailOpen = false;
 function renderAuth() {
   if (recoveryMode) return; // na recuperação de senha, a tela é controlada à parte
   const up = authMode === "signup";
@@ -2475,7 +2480,6 @@ async function oauth(provider) {
 }
 
 // ---- ESQUECI A SENHA / TROCAR SENHA ----
-let recoveryMode = false;
 async function doForgot() {
   const email = document.getElementById("authEmail").value.trim();
   if (!email) { setAuthMsg(t("typeEmailFirst"), "err"); return; }
@@ -2538,4 +2542,3 @@ applyAuthTexts();
 handleReturnFromStripe();
 checkSession();
 initIOSPurchases();
-window.__algentReady = true;
