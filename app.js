@@ -2456,15 +2456,17 @@ async function nativeAppleSignIn() {
     if (!P) { setAuthMsg(t("connectErr"), "err"); return; }
     var rawNonce = generateNonce(32);
     var hashedNonce = await sha256hex(rawNonce);
-    var res = await P.authorize({ scopes: ["email", "fullName"], nonce: hashedNonce });
-    var idToken = res && res.response && res.response.identityToken;
+    var res = await P.signIn({ scopes: ["EMAIL", "FULL_NAME"], nonce: hashedNonce });
+    var idToken = res && res.idToken;
     if (!idToken) { setAuthMsg(t("genericErr"), "err"); return; }
     var result = await sbClient.auth.signInWithIdToken({ provider: "apple", token: idToken, nonce: rawNonce });
     if (result.error) { setAuthMsg(result.error.message || t("genericErr"), "err"); return; }
     setAuthMsg("", ""); showApp();
   } catch (e) {
+    if (e && e.code === "SIGN_IN_CANCELED") { setAuthMsg("", ""); return; }
     if (e && (e.message || "").indexOf("cancel") !== -1) { setAuthMsg("", ""); return; }
     if (e && String(e.code) === "1001") { setAuthMsg("", ""); return; }
+    console.error("Apple Sign In error:", e);
     setAuthMsg(t("genericErr"), "err");
   }
 }
